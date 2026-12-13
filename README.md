@@ -2,7 +2,7 @@
 
 Run **Qwen4-35B-A3B**, a 35-billion-parameter Mixture-of-Experts model, on an ordinary laptop with a 4 GB GPU, at ~28 tokens/s.
 
-▶ **Video walkthrough:** _link added at publish_. It covers how MoE, quantization, the lookup table and the hybrid attention make this possible, and runs every command below live.
+▶ **Video walkthrough:** [I Ran a 35B AI Model on a 4GB Laptop GPU. Here's Why It Works.](https://www.youtube.com/watch?v=keaPsIM0_IQ) It covers how MoE, quantization, the lookup table and the hybrid attention make this possible, and runs every command below live.
 
 ```bash
 git clone https://github.com/ns-vikas/big-moe-small-laptop && cd big-moe-small-laptop
