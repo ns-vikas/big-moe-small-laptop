@@ -5,7 +5,7 @@ Run **Qwen4-35B-A3B**, a 35-billion-parameter Mixture-of-Experts model, on an or
 ▶ **Video walkthrough:** _link added at publish_. It covers how MoE, quantization, the lookup table and the hybrid attention make this possible, and runs every command below live.
 
 ```bash
-git clone <this repo> && cd big-moe-small-laptop
+git clone https://github.com/ns-vikas/big-moe-small-laptop && cd big-moe-small-laptop
 ./setup.sh          # builds llama.cpp for your machine: CUDA → Vulkan → CPU
 python3 pick.py     # reads your RAM/GPU, picks the quant + flags, explains why
 ./download.sh       # downloads only that quant
