@@ -19,9 +19,10 @@ import argparse, json, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LLAMA_DIR = os.environ.get('LLAMA_CPP_DIR', os.path.join(HERE, 'llama.cpp'))
-GB = 1e9
+GB = 1e9      # file sizes: decimal GB, as Hugging Face lists them
+GIB = 1024 ** 3  # memory: binary GB, as free/nvidia-smi/system monitors show it
 RUNTIME_GPU_GB = 0.7      # CUDA compute buffers + KV cache at 4K context
-GPU_SAFETY_GB = 0.8       # desktop / driver headroom (4 GB card: 4 expert layers OK, 6 → CUDA OOM)
+GPU_SAFETY_GB = 0.75      # desktop / driver headroom (4 GB card: 4 expert layers OK, 6 → CUDA OOM)
 RAM_HEADROOM_GB = 2.0     # OS + apps
 SSD_WARN_RATIO = 1.0      # main file larger than free RAM → it streams from the SSD (works, much slower)
 
@@ -30,7 +31,7 @@ def ram_gb():
     m = {}
     for line in open('/proc/meminfo'):
         k, v = line.split(':')
-        m[k] = int(v.split()[0]) * 1024 / GB
+        m[k] = int(v.split()[0]) * 1024 / GIB
     return m['MemTotal'], m['MemAvailable']
 
 
@@ -40,7 +41,7 @@ def gpu():
     try:
         out = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.used', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()[0]
         name, total, used = [x.strip() for x in out.split(',')]
-        return dict(name=name, total=int(total) * 1048576 / GB, used=int(used) * 1048576 / GB)
+        return dict(name=name, total=int(total) * 1048576 / GIB, used=int(used) * 1048576 / GIB)
     except Exception:
         return None
 
@@ -66,14 +67,15 @@ def plan(profile, quant_name=None, ctx=4096):
     if quant_name:
         q = next(x for x in quants if x['name'] == quant_name)
     else:
-        fitting = [x for x in quants if x['main_gb'] <= budget]
+        fitting = [x for x in quants if x['main_gb'] * GB / GIB <= budget]
         q = fitting[-1] if fitting else quants[0]
     flags = ['-t', str(physical_cores()), '-c', str(ctx)]
     why = []
     # non-expert weights (attention, router, shared experts, embeddings) are kept at higher precision than the experts,
     # so they shrink less with the quant: fitted to 1.5 GB (IQ2_XXS, 11.9 GB file) and 2.4 GB (Q4_K_M, 23.7 GB file)
-    nonexpert = profile['nonexpert_gb'][0] + profile['nonexpert_gb'][1] * q['main_gb']
-    per_layer = (q['main_gb'] - nonexpert) / profile['layers']
+    nonexpert_file = profile['nonexpert_gb'][0] + profile['nonexpert_gb'][1] * q['main_gb']  # decimal GB of file
+    nonexpert = nonexpert_file * GB / GIB  # → binary GB of memory
+    per_layer = (q['main_gb'] - nonexpert_file) * GB / GIB / profile['layers']
     if g and cuda_build:
         gpu_base = nonexpert + RUNTIME_GPU_GB
         free = g['total'] - g['used'] - GPU_SAFETY_GB
@@ -87,7 +89,7 @@ def plan(profile, quant_name=None, ctx=4096):
             why.append(f"GPU has {free:.1f} GB free, not enough for the ~{gpu_base:.1f} GB non-expert part: CPU only")
     else:
         why.append('no CUDA build/GPU found: CPU only (run ./setup.sh on a machine with an NVIDIA GPU + CUDA for ~3x speed)')
-    streams = q['main_gb'] > budget * SSD_WARN_RATIO
+    streams = q['main_gb'] * GB / GIB > budget * SSD_WARN_RATIO
     if streams:
         why.append('model > free RAM: the hot experts stay cached in RAM by the OS, the rest are read from the SSD '
                    '(measured: 4-bit, 23.7 GB model, 19 GB free → 16 t/s cold, 22 t/s warm). Do NOT add --moe-cache-mib here: '
