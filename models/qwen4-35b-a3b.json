@@ -5,7 +5,6 @@
  "experts": 256,
  "active_experts": 9,
  "notes": "The second shard holds per_layer_token_embd (the 20.5B-param n-gram table). It is mmap'd: rows are read from disk on demand, so it does not need to fit in RAM.",
- "expert_fraction": 0.87,
  "quants": [
   {
    "name": "UD-IQ1_S",
@@ -161,5 +160,9 @@
    "main_gb": 40.53,
    "first_file": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"
   }
+ ],
+ "nonexpert_gb": [
+  0.9,
+  0.063
  ]
 }

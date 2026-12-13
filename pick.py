@@ -12,7 +12,8 @@ The model is split in two:
   * the n-gram lookup table: memory-mapped, rows are read from the SSD on demand, so it does not count
 With an NVIDIA GPU, everything except the experts goes on the GPU (-ngl 99 --cpu-moe);
 spare VRAM then holds the experts of a few whole layers (-ncmoe N).
-Calibrated on a 4 GB GTX 1650 Ti: IQ2_XXS used 2.2 GB of VRAM with all experts in RAM; 4 expert layers fit on top.
+Calibrated on a 4 GB GTX 1650 Ti: IQ2_XXS used 2.2 GB of VRAM with all experts in RAM (4 expert layers fit on top);
+Q4_K_M used 3.1 GB (no room for expert layers) and ran at 22 t/s warm although its 23.7 GB model exceeded free RAM.
 """
 import argparse, json, os, shutil, subprocess, sys
 
@@ -69,8 +70,10 @@ def plan(profile, quant_name=None, ctx=4096):
         q = fitting[-1] if fitting else quants[0]
     flags = ['-t', str(physical_cores()), '-c', str(ctx)]
     why = []
-    nonexpert = (1 - profile['expert_fraction']) * q['main_gb']
-    per_layer = profile['expert_fraction'] * q['main_gb'] / profile['layers']
+    # non-expert weights (attention, router, shared experts, embeddings) are kept at higher precision than the experts,
+    # so they shrink less with the quant: fitted to 1.5 GB (IQ2_XXS, 11.9 GB file) and 2.4 GB (Q4_K_M, 23.7 GB file)
+    nonexpert = profile['nonexpert_gb'][0] + profile['nonexpert_gb'][1] * q['main_gb']
+    per_layer = (q['main_gb'] - nonexpert) / profile['layers']
     if g and cuda_build:
         gpu_base = nonexpert + RUNTIME_GPU_GB
         free = g['total'] - g['used'] - GPU_SAFETY_GB
@@ -85,6 +88,10 @@ def plan(profile, quant_name=None, ctx=4096):
     else:
         why.append('no CUDA build/GPU found: CPU only (run ./setup.sh on a machine with an NVIDIA GPU + CUDA for ~3x speed)')
     streams = q['main_gb'] > budget * SSD_WARN_RATIO
+    if streams:
+        why.append('model > free RAM: the hot experts stay cached in RAM by the OS, the rest are read from the SSD '
+                   '(measured: 4-bit, 23.7 GB model, 19 GB free → 16 t/s cold, 22 t/s warm). Do NOT add --moe-cache-mib here: '
+                   'it switches to direct disk reads and was 2.4x slower')
     return dict(quant=q, flags=flags, why=why, ram=(total_ram, avail_ram), gpu=g, streams=streams)
 
 
@@ -110,7 +117,7 @@ def main():
     print(f"\n→ quant: {q['name']}  ({q['total_gb']} GB download = {q['main_gb']} GB model + {q['table_gb']} GB n-gram table)")
     print(f"  the {q['table_gb']} GB table is memory-mapped: it stays on the SSD and only the rows a token needs are read")
     if p['streams']:
-        print(f"  ⚠ the {q['main_gb']} GB model is larger than your free RAM: experts will stream from the SSD (works, but slowly)")
+        print(f"  ⚠ the {q['main_gb']} GB model is larger than your free RAM: rarely-used experts will be read from the SSD")
     for w in p['why']:
         print(f"  · {w}")
     print(f"\n→ flags: {' '.join(p['flags'])}")

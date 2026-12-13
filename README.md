@@ -25,6 +25,16 @@ Laptop: Ryzen 5 4600HS (6 cores) · 22 GB RAM · GTX 1650 Ti 4 GB · NVMe SSD ·
 | + MoE cache in VRAM (`--moe-cache-mib 896`) | n/a | ≈ +1–3 % |
 | + multi-token prediction (`--spec-type draft-mtp`) | n/a | 22.6 t/s (slower), break-even with `--spec-draft-n-max 1` |
 
+**Bigger than RAM? Still works.** The 4-bit `UD-Q4_K_M` (23.7 GB model file, with only ~19 GB of RAM free):
+
+| 4-bit, `-ngl 99 --cpu-moe` | Prompt | Generation |
+|---|---:|---:|
+| first run (experts read from the SSD) | 11 t/s | 15.6 t/s |
+| warm (the OS keeps the hot experts cached in RAM) | 36 t/s | **22.1 t/s** |
+| + `--moe-cache-mib 300` ⚠ | 18 t/s | 9.2 t/s |
+
+⚠ When the model is just above your RAM, llama.cpp's MoE cache switches to direct disk reads, which bypass the OS page cache. That was **2.4× slower** here. `pick.py` never adds it in that case.
+
 Answer quality at ~2 bits per weight was good on everyday questions in our tests. Try it on yours: it's the cheapest quant that fits.
 
 **Got different hardware?** Run `./bench.sh` and open a PR adding your table to [`results/RESULTS.md`](results/RESULTS.md).
@@ -40,8 +50,9 @@ Answer quality at ~2 bits per weight was good on everyday questions in our tests
    It is memory-mapped, so each token reads only its own rows and it never has to fit in RAM.
 5. **Hybrid attention:** 30 of the 40 layers use Gated DeltaNet (fixed-size state), so the KV cache is ~20 KB per token instead of ~80 KB.
 
-What did *not* help on this laptop, and why:
+What did *not* help on this laptop, and why (all measured):
 - **Bigger VRAM expert cache:** speed plateaus at ~28 t/s because the experts stream from RAM, which is the bottleneck.
+- **MoE cache when the model is slightly bigger than RAM:** it switches to direct I/O and loses the OS page cache (2.4× slower).
 - **Multi-token prediction:** each drafted token picks its *own* 8 experts, so verifying drafts multiplies expert reads from RAM.
   It helps dense models and big GPUs, but not experts-in-RAM setups.
 
